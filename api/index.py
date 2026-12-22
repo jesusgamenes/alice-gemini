@@ -10,12 +10,27 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 @app.api_route("/{full_path:path}", methods=["GET", "POST"])
 async def handler(request: Request, full_path: str):
+    # Health-check для Vercel и браузера
     if request.method == "GET":
         return {"status": "ok"}
 
-    body = await request.json()
+    # Пытаемся разобрать JSON. Если тело не JSON — не падаем с 500
+    try:
+        body = await request.json()
+    except Exception as e:
+        print(f"Не удалось разобрать JSON: {e}")
+        return {
+            "version": "1.0",
+            "session": {},
+            "response": {
+                "end_session": False,
+                "text": "Некорректный запрос."
+            }
+        }
+
     user_text = body.get("request", {}).get("original_utterance", "")
 
+    # Пустой запрос — это активация навыка. Отвечаем приветствием
     if not user_text:
         return {
             "version": body.get("version", "1.0"),
@@ -23,6 +38,18 @@ async def handler(request: Request, full_path: str):
             "response": {
                 "end_session": False,
                 "text": "Привет! Спроси меня о чём-нибудь."
+            }
+        }
+
+    # Проверяем, что ключ вообще есть
+    if not GEMINI_API_KEY:
+        print("GOOGLE_API_KEY не задан в переменных окружения")
+        return {
+            "version": body.get("version", "1.0"),
+            "session": body.get("session", {}),
+            "response": {
+                "end_session": False,
+                "text": "Ошибка: API-ключ Gemini не настроен."
             }
         }
 
@@ -37,6 +64,9 @@ async def handler(request: Request, full_path: str):
             json={"contents": [{"parts": [{"text": user_text}]}]},
             timeout=4
         )
+        print("STATUS:", r.status_code)
+        print("BODY:", r.text[:500])
+
         if r.status_code != 200:
             answer = f"Ошибка Gemini (код {r.status_code}). Попробуйте позже."
         else:
